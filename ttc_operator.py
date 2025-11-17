@@ -1,7 +1,7 @@
 import os
 import shutil
 import bpy
-from . import blender_nerf_operator
+from . import blender_nerf_operator, helper
 
 
 # train and test cameras operator class
@@ -34,7 +34,7 @@ class TrainTestCameras(blender_nerf_operator.BlenderNeRF_Operator):
         output_path = os.path.join(scene.save_path, output_dir)
         os.makedirs(output_path, exist_ok=True)
 
-        if scene.logs: self.save_log_file(scene, output_path, method='TTC')
+        if scene.logs: self.save_log_file(scene, output_path, test_camera, method='TTC')
         if scene.splats: self.save_splats_ply(scene, output_path)
 
         # initial properties might have changed since set_init_props update
@@ -42,8 +42,24 @@ class TrainTestCameras(blender_nerf_operator.BlenderNeRF_Operator):
         scene.init_frame_end = scene.frame_end
 
         if scene.test_data:
-            # testing transforms
-            output_test_data['frames'] = self.get_camera_extrinsics(scene, test_camera, mode='TEST', method='TTC')
+            output_frames = None
+            test_json = getattr(scene, 'mat_transforms_path', '')
+            if test_json:
+                existing_data = self.load_existing_transforms_data(test_json)
+                if existing_data:
+                    existing_frames = existing_data.get('frames', [])
+                    output_frames = []
+                    for index, frame_data in enumerate(existing_frames):
+                        frame_info = {
+                            'file_path': os.path.join('test', f'frame_{index + 1:05d}.png'),
+                            'transform_matrix': frame_data.get('transform_matrix', [])
+                        }
+                        output_frames.append(frame_info)
+
+            if output_frames is None:
+                output_frames = self.get_camera_extrinsics(scene, test_camera, mode='TEST', method='TTC')
+
+            output_test_data['frames'] = output_frames
             self.save_json(output_path, 'transforms_test.json', output_test_data)
 
         if scene.train_data:
@@ -55,15 +71,30 @@ class TrainTestCameras(blender_nerf_operator.BlenderNeRF_Operator):
             if scene.render_frames:
                 output_train = os.path.join(output_path, 'train')
                 os.makedirs(output_train, exist_ok=True)
-                scene.rendering = (False, True, False)
-                scene.frame_end = scene.frame_start + scene.ttc_nb_frames - 1 # update end frame
-                scene.render.filepath = os.path.join(output_train, '') # training frames path
-                bpy.ops.render.render('INVOKE_DEFAULT', animation=True, write_still=True) # render scene
+                scene.rendering = (False, True, False, False)
+                scene.frame_end = scene.frame_start + scene.ttc_nb_frames - 1
+
+                tree = helper.prepare_compositor(scene)
+                nodes = tree.nodes
+
+                rl_node = nodes.new('CompositorNodeRLayers')
+                rl_node.scene = scene
+                helper.mark_temp_node(scene, rl_node)
+
+                rgb_output_node = nodes.new('CompositorNodeOutputFile')
+                helper.mark_temp_node(scene, rgb_output_node)
+                rgb_output_node.base_path = os.path.join(output_train, '')
+                rgb_output_node.file_slots[0].path = 'frame_#####'
+
+                tree.links.new(rl_node.outputs['Image'], rgb_output_node.inputs[0])
+                helper.configure_auxiliary_outputs(scene, tree, rl_node, output_path)
+
+                bpy.ops.render.render('INVOKE_DEFAULT', animation=True, write_still=True)
 
         # if frames are rendered, the below code is executed by the handler function
         if not any(scene.rendering):
-            # compress dataset and remove folder (only keep zip)
-            shutil.make_archive(output_path, 'zip', output_path) # output filename = output_path
-            shutil.rmtree(output_path)
+            if scene.compress_dataset and os.path.isdir(output_path):
+                shutil.make_archive(output_path, 'zip', output_path)
+                shutil.rmtree(output_path)
 
         return {'FINISHED'}
