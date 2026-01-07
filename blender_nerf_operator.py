@@ -133,9 +133,15 @@ class BlenderNeRF_Operator(bpy.types.Operator):
         init_selected_objects = bpy.context.selected_objects
         bpy.ops.object.select_all(action='DESELECT')
 
-        # select only visible meshes
+        view_layer_objects = bpy.context.view_layer.objects
+
+        # select only visible meshes **that are in the active view layer**
         for obj in scene.objects:
-            if obj.type == 'MESH' and self.is_object_visible(obj):
+            if (
+                obj.type == 'MESH'
+                and self.is_object_visible(obj)
+                and obj.name in view_layer_objects
+            ):
                 obj.select_set(True)
 
         # save ply file
