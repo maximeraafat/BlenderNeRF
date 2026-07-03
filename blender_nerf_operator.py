@@ -228,9 +228,6 @@ class BlenderNeRF_Operator(bpy.types.Operator):
         if scene.splats and not scene.test_data:
             error_messages.append('Gaussian Splatting requires test data!')
 
-        if scene.splats and scene.render.image_settings.file_format != 'PNG':
-            error_messages.append('Gaussian Splatting requires PNG file extensions!')
-
         return error_messages
 
     def save_log_file(self, scene, directory, method='SOF'):
