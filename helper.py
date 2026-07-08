@@ -17,6 +17,14 @@ CAMERA_NAME = 'BlenderNeRF Camera'
 def poll_is_camera(self, obj):
     return obj.type == 'CAMERA'
 
+# find the track-to constraint by type, not by display name
+# (constraint names are localized, e.g. ko_KR '대상으로 트랙', so name lookup breaks)
+def get_track_constraint(obj):
+    for constraint in obj.constraints:
+        if constraint.type == 'TRACK_TO':
+            return constraint
+    return None
+
 def visualize_sphere(self, context):
     scene = context.scene
 
@@ -129,7 +137,9 @@ def properties_ui(self, context):
     if CAMERA_NAME in scene.objects.keys():
         upd_off()
         bpy.data.cameras[CAMERA_NAME].lens = scene.focal
-        bpy.context.scene.objects[CAMERA_NAME].constraints['Track To'].track_axis = 'TRACK_Z' if scene.outwards else 'TRACK_NEGATIVE_Z'
+        track = get_track_constraint(bpy.context.scene.objects[CAMERA_NAME])
+        if track is not None:
+            track.track_axis = 'TRACK_Z' if scene.outwards else 'TRACK_NEGATIVE_Z'
         upd_on()
 
 # if empty sphere modified outside of ui panel, edit panel properties
@@ -145,7 +155,9 @@ def properties_desgraph(scene):
     if scene.show_camera and CAMERA_NAME in scene.objects.keys():
         upd_off()
         scene.focal = bpy.data.cameras[CAMERA_NAME].lens
-        scene.outwards = (bpy.context.scene.objects[CAMERA_NAME].constraints['Track To'].track_axis == 'TRACK_Z')
+        track = get_track_constraint(bpy.context.scene.objects[CAMERA_NAME])
+        if track is not None:
+            scene.outwards = (track.track_axis == 'TRACK_Z')
         upd_on()
 
     if EMPTY_NAME not in scene.objects.keys() and scene.sphere_exists:
@@ -166,7 +178,9 @@ def properties_desgraph(scene):
     if CAMERA_NAME in scene.objects.keys():
         scene.objects[CAMERA_NAME].location = sample_from_sphere(scene)
 
-def empty_fn(self, context): pass
+# variadic: called both as an update callback (self, context) and as a handler (scene)
+# ponytail: keeps a stale upd_off() state harmless instead of spamming TypeError
+def empty_fn(*args, **kwargs): pass
 
 can_scene_upd = properties_ui
 can_properties_upd = properties_desgraph
